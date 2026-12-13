@@ -1,7 +1,7 @@
 <!doctype html><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Mario na sala</title>
-<style>body{background:#111;color:#fff;font:18px sans-serif}#o{padding:40px 16px;text-shadow:0 0 4px #000}input,button{font-size:18px;display:block;margin:12px 0}</style>
+<style>body{background:#111;color:#fff;font:18px sans-serif}#o{padding:40px 16px;text-shadow:0 0 4px #000}input,button{font-size:18px;display:block;margin:12px 0}[hidden]{display:none!important}</style>
 <div id="o"><p id="s">Escolha sua ROM (USA, .z64)</p><input type="file" id="f"><button id="b" disabled>Começar</button></div>
 <canvas id="c" hidden></canvas>
 <script src="mario.js"></script>
@@ -17,10 +17,11 @@ $('f').onchange = async e => {
   e.target.hidden = true; $('b').disabled = false; say('ROM ok! Toque em Começar');
 };
 $('b').onclick = async () => {
+  $('b').disabled = true;
   try {
     const gl = $('c').getContext('webgl2', {xrCompatible: true});
-    const s = await navigator.xr.requestSession('immersive-ar', {requiredFeatures: ['hit-test'], optionalFeatures: ['dom-overlay'], domOverlay: {root: $('o')}});
-    $('b').hidden = true;
+    const s = await navigator.xr.requestSession('immersive-ar', {requiredFeatures: ['hit-test'], optionalFeatures: ['dom-overlay', 'depth-sensing'], domOverlay: {root: $('o')}, depthSensing: {usagePreference: ['cpu-optimized'], dataFormatPreference: ['luminance-alpha', 'float32']}});
+    $('b').hidden = $('f').hidden = true;
     s.updateRenderState({baseLayer: new XRWebGLLayer(s, gl)});
     const ref = await s.requestReferenceSpace('local');
     const hs = await s.requestHitTestSource({space: await s.requestReferenceSpace('viewer')});
@@ -31,7 +32,7 @@ uniform mat4 P,V;uniform vec3 o;out vec3 C;out vec2 U;out float L;
 void main(){gl_Position=P*V*vec4(o+p*.001,1);C=c;U=u;L=.6+.4*max(dot(n,normalize(vec3(.4,1,.3))),0.);}`],
     [gl.FRAGMENT_SHADER, `#version 300 es
 precision mediump float;uniform sampler2D T;in vec3 C;in vec2 U;in float L;out vec4 f;
-void main(){vec4 t=texture(T,U);f=vec4(mix(C,t.rgb,t.a)*L,1);}`]].forEach(([type, src]) => {
+void main(){vec4 t=texture(T,U);float a=U.x>.99&&U.y>.99?0.:t.a;f=vec4(mix(C,t.rgb,a)*L,1);}`]].forEach(([type, src]) => {
       const h = gl.createShader(type); gl.shaderSource(h, src); gl.compileShader(h); gl.attachShader(pr, h);
     });
     gl.linkProgram(pr); gl.useProgram(pr);
@@ -47,54 +48,86 @@ void main(){vec4 t=texture(T,U);f=vec4(mix(C,t.rgb,t.a)*L,1);}`]].forEach(([type
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     const U = n => gl.getUniformLocation(pr, n);
     const floats = (i, len) => { const at = Module._m_buf(i) >> 2; return Module.HEAPF32.subarray(at, at + len); };
-    let origin, place = false, was = 0, last = 0, acc = 0, count = 0, mp = [0, 0, 0];
-    s.addEventListener('select', () => place = true);
+    let phase = 0, origin, hit, held, last = 0, acc = 0, n = 0, count = 0, was = 0, depth = false, mp = [0, 0, 0];
+    const local = q => [(q.x - origin[0]) * 1000, (q.y - origin[1]) * 1000, (q.z - origin[2]) * 1000];
+    const ray = pose => { const o = pose.transform.position, m = pose.transform.matrix; return t => ({x: o.x - m[8] * t, y: o.y - m[9] * t, z: o.z - m[10] * t}); };
+    const put = () => {
+      if (!hit) return;
+      const q = hit.getPose(ref).transform.position;
+      if (!phase) { origin = [q.x, q.y, q.z]; phase = 1; return; }
+      mp = local(q); Module._m_spawn(...mp); phase = 2;
+    };
+    s.addEventListener('select', () => { if (phase < 2) put(); });
+    s.addEventListener('selectstart', e => {
+      if (phase < 2) return;
+      const pose = e.frame.getPose(e.inputSource.targetRaySpace, ref); if (!pose) return;
+      const o = pose.transform.position, m = pose.transform.matrix;
+      const c = [origin[0] + mp[0] / 1000, origin[1] + mp[1] / 1000 + .08, origin[2] + mp[2] / 1000];
+      const t = -(m[8] * (c[0] - o.x) + m[9] * (c[1] - o.y) + m[10] * (c[2] - o.z));
+      const q = ray(pose)(t);
+      if (Math.hypot(q.x - c[0], q.y - c[1], q.z - c[2]) < .15) held = {src: e.inputSource, t};
+    });
+    s.addEventListener('selectend', () => held = null);
     s.addEventListener('end', () => location.reload());
     const frame = (time, fr) => {
       s.requestAnimationFrame(frame);
       const pose = fr.getViewerPose(ref); if (!pose) return;
-      const hit = fr.getHitTestResults(hs)[0];
+      hit = fr.getHitTestResults(hs)[0];
+      const view = pose.views[0];
       const pad = [...navigator.getGamepads()].find(Boolean);
       const B = i => pad?.buttons[i]?.pressed ? 1 : 0;
       const axis = i => { const v = pad?.axes[i] || 0; return Math.abs(v) > .15 ? v : 0; };
-      if (B(9) && !was) place = true;
+      if (phase && n++ % 4 === 0) try {
+        const d = fr.getDepthInformation(view);
+        if (d) {
+          depth = true;
+          const P = view.projectionMatrix, M = view.transform.matrix;
+          for (let i = 0; i < 24; i++) for (let j = 0; j < 32; j++) {
+            const a = (i + .5) / 24, b = (j + .5) / 32, z = d.getDepthInMeters(a, b);
+            if (z < .15 || z > 3.5) continue;
+            const x = (a * 2 - 1 + P[8]) / P[0] * z, y = (1 - b * 2 + P[9]) / P[5] * z;
+            const w = k => M[k] * x + M[4 + k] * y - M[8 + k] * z + M[12 + k];
+            Module._m_point((w(0) - origin[0]) * 1000, (w(1) - origin[1]) * 1000, (w(2) - origin[2]) * 1000);
+          }
+        }
+      } catch (e) {}
+      if (B(9) && !was && phase === 2) { phase = 1; put(); }
       was = B(9);
-      if (place && hit) {
-        const q = hit.getPose(ref).transform.position;
-        origin = [q.x, q.y, q.z]; mp = [0, 0, 0]; Module._m_spawn();
-      }
-      place = false;
-      acc += Math.min((time - last) / 1000, .1); last = time;
-      if (origin) {
+      const dt = Math.min((time - last) / 1000, .1); last = time;
+      if (phase === 2) {
         const cam = pose.transform.position;
-        const cx = mp[0] - (cam.x - origin[0]) * 1000, cz = mp[2] - (cam.z - origin[2]) * 1000;
+        let target;
+        if (B(5)) target = ray(pose)(.4);
+        else if (held) { const hp = fr.getPose(held.src.targetRaySpace, ref); if (hp) target = ray(hp)(held.t); }
+        const cl = local(cam);
+        acc += dt;
         while (acc >= 1 / 30) {
           acc -= 1 / 30;
-          Module._m_tick(cx, cz, axis(0), axis(1), B(0), B(2), B(6) | B(7));
+          if (target) { const l = local(target); Module._m_hold(l[0], Math.max(l[1] - 80, 0), l[2]); }
+          Module._m_tick(mp[0] - cl[0], mp[2] - cl[2], axis(0), axis(1), B(0), B(2), B(6) | B(7));
           count = Module._m_count();
+          mp = Array.from(floats(4, 3));
         }
-        mp = Array.from(floats(4, 3));
-        say(pad ? '' : 'Aperte um botão no controle');
-      } else {
-        acc = 0;
-        say(hit ? 'Toque na tela para colocar o Mario' : 'Mova o celular devagar olhando para a mesa ou o chão');
       }
+      say(!phase ? 'Aponte para o chão e toque para marcar o chão'
+        : phase === 1 ? `Ande devagar pelo lugar: ${(Module._m_area() * .0036).toFixed(1)} m² mapeados. Toque para soltar o Mario` + (!depth && n > 200 ? ' (sem profundidade: sem colisão)' : '')
+        : pad ? '' : 'Aperte um botão no controle');
       const layer = s.renderState.baseLayer;
       gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
       gl.enable(gl.DEPTH_TEST);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      if (!origin || !count) return;
+      if (phase < 2 || !count) return;
       bufs.forEach((b, i) => { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, floats(i, count * sizes[i]), gl.DYNAMIC_DRAW); });
       gl.uniform3fv(U('o'), origin);
-      for (const view of pose.views) {
-        const v = layer.getViewport(view);
-        gl.viewport(v.x, v.y, v.width, v.height);
-        gl.uniformMatrix4fv(U('P'), false, view.projectionMatrix);
-        gl.uniformMatrix4fv(U('V'), false, view.transform.inverse.matrix);
+      for (const v of pose.views) {
+        const r = layer.getViewport(v);
+        gl.viewport(r.x, r.y, r.width, r.height);
+        gl.uniformMatrix4fv(U('P'), false, v.projectionMatrix);
+        gl.uniformMatrix4fv(U('V'), false, v.transform.inverse.matrix);
         gl.drawArrays(gl.TRIANGLES, 0, count);
       }
     };
     s.requestAnimationFrame(frame);
-  } catch (err) { say('Erro: ' + err.message); }
+  } catch (err) { say('Erro: ' + err.message); $('b').disabled = false; }
 };
 </script>
