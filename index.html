@@ -52,17 +52,21 @@ function acharMapas(r) {
   }
   return found.sort((a, b) => b.length - a.length).slice(0, 15);
 }
-import('./mao.js').then(m => mao = m).catch(() => {});
 $('f').onchange = async e => {
   const r = new Uint8Array(await e.target.files[0].arrayBuffer());
   if (r.length !== 8388608 || r[0] !== 0x80) return say('Use a ROM USA .z64 de 8 MB');
   const p = Module._malloc(r.length); Module.HEAPU8.set(r, p);
   const t = Module._m_init(p);
   tex = Module.HEAPU8.slice(t, t + 704 * 64 * 4);
-  e.target.hidden = true; $('b').disabled = false; say('Lendo os mapas…');
+  e.target.hidden = true; say('Lendo os mapas…');
   maps = acharMapas(r);
   $('m').innerHTML = '<option value="">Mario andando pela casa</option>' + maps.map((m, i) => `<option value="${i}">Mapa do Mario 64 nº ${i + 1} no chão (${m.length} triângulos)</option>`).join('');
-  $('m').hidden = false; say('Como você quer jogar?');
+  say('Carregando o detector de mão…');
+  // O detector usa o nome "Module", o mesmo do motor do Mario: esconde enquanto ele carrega
+  const motor = window.Module; window.Module = undefined;
+  try { const d = await import('./mao.js?2'); await d.pronto; mao = d; } catch (err) {}
+  window.Module = motor;
+  $('m').hidden = false; $('b').disabled = false; say('Como você quer jogar?');
 };
 $('b').onclick = async () => {
   $('b').disabled = true;
