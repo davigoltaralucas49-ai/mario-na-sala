@@ -5,7 +5,7 @@ const MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/h
 let lm;
 const load = delegate => FilesetResolver.forVisionTasks(WASM).then(f => HandLandmarker.createFromOptions(f,
   {baseOptions: {modelAssetPath: MODEL, delegate}, runningMode: 'VIDEO', numHands: 1}));
-load('GPU').catch(() => load('CPU')).then(m => lm = m);
+export const pronto = load('GPU').catch(() => load('CPU')).then(m => { lm = m; });
 
 export function criar(session, gl) {
   const bind = new XRWebGLBinding(session, gl);
