@@ -20,9 +20,23 @@ jobs:
           emmake make CC=emcc lib
           mkdir ../site
           cp ../index.html ../site/
-          emcc ../mario.c dist/libsm64.so -O2 -Idist/include -o ../site/mario.js \
+          emcc ../mario.c $(find build -name '*.o') -O2 -Idist/include -o ../site/mario2.js \
             -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=1048576 \
             -sEXPORTED_FUNCTIONS=_malloc -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPF32
+          python3 - <<'PY'
+          p = '../site/index.html'
+          h = open(p, encoding='utf-8').read()
+          js = """<script>
+          const erro = m => document.getElementById('s').textContent = 'Erro: ' + m;
+          addEventListener('error', e => erro(e.message || 'falhou ao carregar ' + e.target.src), true);
+          addEventListener('unhandledrejection', e => erro(e.reason.message || e.reason));
+          var Module = { printErr: erro, onAbort: erro };
+          </script>
+          """
+          h = h.replace('<script src="mario.js">', js + '<script src="mario2.js">')
+          h = h.replace('floats(i, count * sizes[i])', 'floats(i, count * sizes[i]).slice()')
+          open(p, 'w', encoding='utf-8').write(h)
+          PY
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
