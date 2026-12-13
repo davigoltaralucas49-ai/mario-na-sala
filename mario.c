@@ -7,10 +7,10 @@
 #define S 60
 static float p[9216], n[9216], c[9216], u[6144], H[G*G], wx, wz;
 static char seen[G*G];
-static int area, id = -1, nf, age;
+static int area, id = -1, nf, age, fixed;
 static struct SM64MarioGeometryBuffers g = {p, n, c, u, 0};
 static struct SM64MarioState s;
-static struct SM64Surface F[4500];
+static struct SM64Surface F[8000];
 static uint8_t tex[4 * SM64_TEXTURE_WIDTH * SM64_TEXTURE_HEIGHT];
 
 static int cell(float v) { return (int)floorf(v / S) + G / 2; }
@@ -41,6 +41,11 @@ static void world(float x, float z) {
     }
   sm64_static_surfaces_load(F, nf);
 }
+K void m_level(int16_t *v, int count) {
+  nf = 0; fixed = 1;
+  for (int i = 0; i < count; i++, v += 9) tri(v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8]);
+  sm64_static_surfaces_load(F, nf);
+}
 K uint8_t *m_init(uint8_t *rom) { sm64_global_init(rom, tex); return tex; }
 K void m_point(float x, float y, float z) {
   int i = cell(x), k = cell(z);
@@ -51,7 +56,7 @@ K void m_point(float x, float y, float z) {
 K int m_area(void) { return area; }
 K void m_spawn(float x, float y, float z) {
   if (id >= 0) sm64_mario_delete(id);
-  world(x, z);
+  if (!fixed) world(x, z);
   id = sm64_mario_create(x, y + 50, z);
   s.position[0] = x; s.position[1] = y; s.position[2] = z;
 }
@@ -63,7 +68,7 @@ K void m_hold(float x, float y, float z) {
 }
 K void m_tick(float cx, float cz, float x, float y, int a, int b, int z) {
   if (id < 0) return;
-  if (++age > 15 || fabsf(s.position[0]-wx) > 180 || fabsf(s.position[2]-wz) > 180)
+  if (!fixed && (++age > 15 || fabsf(s.position[0]-wx) > 180 || fabsf(s.position[2]-wz) > 180))
     world(s.position[0], s.position[2]);
   struct SM64MarioInputs in = {cx, cz, x, y, a, b, z};
   sm64_mario_tick(id, &in, &s, &g);
