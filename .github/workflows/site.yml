@@ -20,10 +20,12 @@ jobs:
           emmake make CC=emcc lib
           mkdir ../site
           cp ../index.html ../site/
+          cp ../mao.js ../site/ || true
           emcc ../mario.c $(find build -name '*.o') -O2 -Idist/include -o ../site/mario2.js \
             -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=1048576 \
             -sEXPORTED_FUNCTIONS=_malloc -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPF32
           python3 - <<'PY'
+          import json, struct, zlib
           p = '../site/index.html'
           h = open(p, encoding='utf-8').read()
           js = """<script>
@@ -36,6 +38,16 @@ jobs:
           h = h.replace('<script src="mario.js">', js + '<script src="mario2.js">')
           h = h.replace('floats(i, count * sizes[i])', 'floats(i, count * sizes[i]).slice()')
           open(p, 'w', encoding='utf-8').write(h)
+          def png(n):
+              raw = b''.join(b'\0' + b''.join(b'\xff\xff\xff' if (x-n/2)**2 + (y-n/2)**2 < (n/4)**2 else b'\xd0\x30\x30' for x in range(n)) for y in range(n))
+              chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
+              data = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', n, n, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
+              open('../site/i%d.png' % n, 'wb').write(data)
+          png(192); png(512)
+          app = {'name': 'Mario na sala', 'short_name': 'Mario na sala', 'start_url': './', 'display': 'standalone',
+                 'background_color': '#111111', 'theme_color': '#111111',
+                 'icons': [{'src': 'i%d.png' % n, 'sizes': '%dx%d' % (n, n), 'type': 'image/png'} for n in (192, 512)]}
+          json.dump(app, open('../site/app.webmanifest', 'w'))
           PY
       - uses: actions/upload-pages-artifact@v3
         with:
