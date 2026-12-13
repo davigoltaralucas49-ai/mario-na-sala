@@ -1,27 +1,70 @@
 #include <stdint.h>
+#include <math.h>
 #include <emscripten.h>
 #include "libsm64.h"
 #define K EMSCRIPTEN_KEEPALIVE
-static float p[9216], n[9216], c[9216], u[6144];
+#define G 160   /* grade de 160x160 celulas de 6 cm */
+#define S 60
+static float p[9216], n[9216], c[9216], u[6144], H[G*G], wx, wz;
+static char seen[G*G];
+static int area, id = -1, nf, age;
 static struct SM64MarioGeometryBuffers g = {p, n, c, u, 0};
 static struct SM64MarioState s;
-static int id = -1;
+static struct SM64Surface F[4500];
 static uint8_t tex[4 * SM64_TEXTURE_WIDTH * SM64_TEXTURE_HEIGHT];
 
-K uint8_t *m_init(uint8_t *rom) {
-  sm64_global_init(rom, tex);
-  struct SM64Surface f[2] = {
-    {0, 0, 1, {{-4000,0,-4000}, {-4000,0,4000}, {4000,0,4000}}},
-    {0, 0, 1, {{-4000,0,-4000}, {4000,0,4000}, {4000,0,-4000}}}};
-  sm64_static_surfaces_load(f, 2);
-  return tex;
+static int cell(float v) { return (int)floorf(v / S) + G / 2; }
+static int height(int i, int k) {
+  if (i < 0 || k < 0 || i >= G || k >= G) return 0;
+  float h = H[k*G+i];
+  return h < 40 ? 0 : (int)(h / 20) * 20;
 }
-K void m_spawn(void) {
+static void tri(int ax,int ay,int az,int bx,int by,int bz,int cx,int cy,int cz) {
+  F[nf++] = (struct SM64Surface){0, 0, 1, {{ax,ay,az}, {bx,by,bz}, {cx,cy,cz}}};
+}
+static void wall(int px,int pz,int qx,int qz,int h,int low) {
+  tri(px,h,pz, qx,h,qz, qx,low,qz);
+  tri(px,h,pz, qx,low,qz, px,low,pz);
+}
+static void world(float x, float z) {
+  int ci = cell(x), ck = cell(z), low;
+  nf = 0; age = 0; wx = x; wz = z;
+  for (int k = ck-10; k <= ck+10; k++)
+    for (int i = ci-10; i <= ci+10; i++) {
+      int h = height(i, k), x0 = (i-G/2)*S, x1 = x0+S, z0 = (k-G/2)*S, z1 = z0+S;
+      tri(x0,h,z0, x0,h,z1, x1,h,z1);
+      tri(x0,h,z0, x1,h,z1, x1,h,z0);
+      if ((low = height(i+1,k)) < h) wall(x1,z0, x1,z1, h, low);
+      if ((low = height(i-1,k)) < h) wall(x0,z1, x0,z0, h, low);
+      if ((low = height(i,k+1)) < h) wall(x1,z1, x0,z1, h, low);
+      if ((low = height(i,k-1)) < h) wall(x0,z0, x1,z0, h, low);
+    }
+  sm64_static_surfaces_load(F, nf);
+}
+K uint8_t *m_init(uint8_t *rom) { sm64_global_init(rom, tex); return tex; }
+K void m_point(float x, float y, float z) {
+  int i = cell(x), k = cell(z);
+  if (i < 0 || k < 0 || i >= G || k >= G || y < -80 || y > 1200) return;
+  if (!seen[k*G+i]) { seen[k*G+i] = 1; area++; H[k*G+i] = y > 0 ? y : 0; }
+  H[k*G+i] += ((y > 0 ? y : 0) - H[k*G+i]) * .25f;
+}
+K int m_area(void) { return area; }
+K void m_spawn(float x, float y, float z) {
   if (id >= 0) sm64_mario_delete(id);
-  id = sm64_mario_create(0, 50, 0);
+  world(x, z);
+  id = sm64_mario_create(x, y + 50, z);
+  s.position[0] = x; s.position[1] = y; s.position[2] = z;
+}
+K void m_hold(float x, float y, float z) {
+  if (id < 0) return;
+  sm64_set_mario_position(id, x, y, z);
+  sm64_set_mario_velocity(id, 0, 0, 0);
+  sm64_set_mario_action(id, 0x0100088C); /* queda livre */
 }
 K void m_tick(float cx, float cz, float x, float y, int a, int b, int z) {
   if (id < 0) return;
+  if (++age > 15 || fabsf(s.position[0]-wx) > 180 || fabsf(s.position[2]-wz) > 180)
+    world(s.position[0], s.position[2]);
   struct SM64MarioInputs in = {cx, cz, x, y, a, b, z};
   sm64_mario_tick(id, &in, &s, &g);
 }
