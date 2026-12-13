@@ -1,13 +1,15 @@
 <!doctype html><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Mario na sala</title>
+<link rel="manifest" href="app.webmanifest">
 <style>body{background:#111;color:#fff;font:18px sans-serif}#o{padding:40px 16px;text-shadow:0 0 4px #000}input,button{font-size:18px;display:block;margin:12px 0}[hidden]{display:none!important}</style>
 <div id="o"><p id="s">Escolha sua ROM (USA, .z64)</p><input type="file" id="f"><button id="b" disabled>Começar</button></div>
 <canvas id="c" hidden></canvas>
 <script src="mario.js"></script>
 <script>
 const $ = i => document.getElementById(i), say = t => $('s').textContent = t;
-let tex;
+let tex, mao;
+import('./mao.js').then(m => mao = m).catch(() => {});
 $('f').onchange = async e => {
   const r = new Uint8Array(await e.target.files[0].arrayBuffer());
   if (r.length !== 8388608 || r[0] !== 0x80) return say('Use a ROM USA .z64 de 8 MB');
@@ -20,11 +22,18 @@ $('b').onclick = async () => {
   $('b').disabled = true;
   try {
     const gl = $('c').getContext('webgl2', {xrCompatible: true});
-    const s = await navigator.xr.requestSession('immersive-ar', {requiredFeatures: ['hit-test'], optionalFeatures: ['dom-overlay', 'depth-sensing'], domOverlay: {root: $('o')}, depthSensing: {usagePreference: ['cpu-optimized'], dataFormatPreference: ['luminance-alpha', 'float32']}});
+    const s = await navigator.xr.requestSession('immersive-ar', {requiredFeatures: ['hit-test'], optionalFeatures: ['dom-overlay', 'depth-sensing', 'camera-access'], domOverlay: {root: $('o')}, depthSensing: {usagePreference: ['cpu-optimized'], dataFormatPreference: ['luminance-alpha', 'float32']}});
     $('b').hidden = $('f').hidden = true;
     s.updateRenderState({baseLayer: new XRWebGLLayer(s, gl)});
     const ref = await s.requestReferenceSpace('local');
     const hs = await s.requestHitTestSource({space: await s.requestReferenceSpace('viewer')});
+    const track = mao && mao.criar(s, gl);
+    let hand = null, holding = false;
+    const near = (o, q) => {
+      const d = [q.x - o.x, q.y - o.y, q.z - o.z], v = [origin[0] + mp[0] / 1000 - o.x, origin[1] + mp[1] / 1000 + .08 - o.y, origin[2] + mp[2] / 1000 - o.z];
+      const t = (v[0] * d[0] + v[1] * d[1] + v[2] * d[2]) / (d[0] ** 2 + d[1] ** 2 + d[2] ** 2);
+      return Math.hypot(v[0] - d[0] * t, v[1] - d[1] * t, v[2] - d[2] * t) < .15;
+    };
     const pr = gl.createProgram();
     [[gl.VERTEX_SHADER, `#version 300 es
 layout(location=0)in vec3 p;layout(location=1)in vec3 n;layout(location=2)in vec3 c;layout(location=3)in vec2 u;
@@ -74,6 +83,7 @@ void main(){vec4 t=texture(T,U);float a=U.x>.99&&U.y>.99?0.:t.a;f=vec4(mix(C,t.r
       const pose = fr.getViewerPose(ref); if (!pose) return;
       hit = fr.getHitTestResults(hs)[0];
       const view = pose.views[0];
+      if (track) try { hand = track(view, time); } catch (e) { hand = {status: 'mão: ' + e.message}; }
       const pad = [...navigator.getGamepads()].find(Boolean);
       const B = i => pad?.buttons[i]?.pressed ? 1 : 0;
       const axis = i => { const v = pad?.axes[i] || 0; return Math.abs(v) > .15 ? v : 0; };
@@ -97,7 +107,9 @@ void main(){vec4 t=texture(T,U);float a=U.x>.99&&U.y>.99?0.:t.a;f=vec4(mix(C,t.r
       if (phase === 2) {
         const cam = pose.transform.position;
         let target;
-        if (B(5)) target = ray(pose)(.4);
+        if (hand?.pinch) { if (!holding) holding = near(cam, hand.point); } else holding = false;
+        if (holding) target = hand.point;
+        else if (B(5)) target = ray(pose)(.4);
         else if (held) { const hp = fr.getPose(held.src.targetRaySpace, ref); if (hp) target = ray(hp)(held.t); }
         const cl = local(cam);
         acc += dt;
@@ -112,6 +124,7 @@ void main(){vec4 t=texture(T,U);float a=U.x>.99&&U.y>.99?0.:t.a;f=vec4(mix(C,t.r
       say(!phase ? 'Aponte para o chão e toque para marcar o chão'
         : phase === 1 ? `Ande devagar pelo lugar: ${(Module._m_area() * .0036).toFixed(1)} m² mapeados. Toque para soltar o Mario` + (!depth && n > 200 ? ' (sem profundidade: sem colisão)' : '')
         : pad ? '' : 'Aperte um botão no controle');
+      if (hand) $('s').textContent += ' · ' + hand.status;
       const layer = s.renderState.baseLayer;
       gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
       gl.enable(gl.DEPTH_TEST);
