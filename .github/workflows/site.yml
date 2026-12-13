@@ -1,0 +1,30 @@
+name: site
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.d.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mymindstorm/setup-emsdk@v14
+      - run: |
+          git clone --depth 1 https://github.com/libsm64/libsm64
+          cd libsm64
+          python3 import-mario-geo.py
+          emmake make CC=emcc lib
+          mkdir ../site
+          cp ../index.html ../site/
+          emcc ../mario.c dist/libsm64.so -O2 -Idist/include -o ../site/mario.js \
+            -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=1048576 \
+            -sEXPORTED_FUNCTIONS=_malloc -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPF32
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: d
+        uses: actions/deploy-pages@v4
