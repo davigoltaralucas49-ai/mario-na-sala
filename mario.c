@@ -17,7 +17,7 @@ static int cell(float v) { return (int)floorf(v / S) + G / 2; }
 static int height(int i, int k) {
   if (i < 0 || k < 0 || i >= G || k >= G) return 0;
   float h = H[k*G+i];
-  return h < 40 ? 0 : (int)(h / 20) * 20;
+  return h < 50 ? 0 : (int)(h / 20) * 20;
 }
 static void tri(int ax,int ay,int az,int bx,int by,int bz,int cx,int cy,int cz) {
   F[nf++] = (struct SM64Surface){0, 0, 1, {{ax,ay,az}, {bx,by,bz}, {cx,cy,cz}}};
@@ -29,8 +29,8 @@ static void wall(int px,int pz,int qx,int qz,int h,int low) {
 static void world(float x, float z) {
   int ci = cell(x), ck = cell(z), low;
   nf = 0; age = 0; wx = x; wz = z;
-  for (int k = ck-10; k <= ck+10; k++)
-    for (int i = ci-10; i <= ci+10; i++) {
+  for (int k = ck-7; k <= ck+7; k++)
+    for (int i = ci-7; i <= ci+7; i++) {
       int h = height(i, k), x0 = (i-G/2)*S, x1 = x0+S, z0 = (k-G/2)*S, z1 = z0+S;
       tri(x0,h,z0, x0,h,z1, x1,h,z1);
       tri(x0,h,z0, x1,h,z1, x1,h,z0);
@@ -46,6 +46,7 @@ K void m_level(int16_t *v, int count) {
   for (int i = 0; i < count; i++, v += 9) tri(v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8]);
   sm64_static_surfaces_load(F, nf);
 }
+K void m_room(void) { fixed = 0; }
 K uint8_t *m_init(uint8_t *rom) { sm64_global_init(rom, tex); return tex; }
 K void m_point(float x, float y, float z) {
   int i = cell(x), k = cell(z);
@@ -68,7 +69,7 @@ K void m_hold(float x, float y, float z) {
 }
 K void m_tick(float cx, float cz, float x, float y, int a, int b, int z) {
   if (id < 0) return;
-  if (!fixed && (++age > 15 || fabsf(s.position[0]-wx) > 180 || fabsf(s.position[2]-wz) > 180))
+  if (!fixed && (++age > 30 || fabsf(s.position[0]-wx) > 120 || fabsf(s.position[2]-wz) > 120))
     world(s.position[0], s.position[2]);
   struct SM64MarioInputs in = {cx, cz, x, y, a, b, z};
   sm64_mario_tick(id, &in, &s, &g);
