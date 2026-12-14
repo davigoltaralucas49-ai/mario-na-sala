@@ -6,7 +6,7 @@
 #define G 160   /* grade de 160x160 celulas de 6 cm */
 #define S 60
 static float p[9216], n[9216], c[9216], u[6144], H[G*G], wx, wz;
-static char seen[G*G];
+static char seen[G*G], lock[G*G];
 static int area, id = -1, nf, age, fixed;
 static struct SM64MarioGeometryBuffers g = {p, n, c, u, 0};
 static struct SM64MarioState s;
@@ -51,8 +51,22 @@ K uint8_t *m_init(uint8_t *rom) { sm64_global_init(rom, tex); return tex; }
 K void m_point(float x, float y, float z) {
   int i = cell(x), k = cell(z);
   if (i < 0 || k < 0 || i >= G || k >= G || y < -80 || y > 1200) return;
+  if (lock[k*G+i]) return;
   if (!seen[k*G+i]) { seen[k*G+i] = 1; area++; H[k*G+i] = y > 0 ? y : 0; }
   H[k*G+i] += ((y > 0 ? y : 0) - H[k*G+i]) * .25f;
+}
+/* caixa do editor: 2x2 celulas travadas na altura h */
+K void m_block(float x, float z, float h, int on) {
+  int i = cell(x - 30), k = cell(z - 30);
+  for (int b = k; b < k+2; b++) for (int a = i; a < i+2; a++)
+    if (a >= 0 && b >= 0 && a < G && b < G) { H[b*G+a] = h; lock[b*G+a] = on; seen[b*G+a] = 1; }
+  age = 100;
+}
+K int m_height(float x, float z) { return height(cell(x), cell(z)); }
+K void m_hit(int action, float vy) {
+  if (id < 0) return;
+  sm64_set_mario_action(id, action);
+  sm64_set_mario_velocity(id, 0, vy, 0);
 }
 K int m_area(void) { return area; }
 K void m_spawn(float x, float y, float z) {
