@@ -60,7 +60,7 @@ $('f').onchange = async e => {
   tex = Module.HEAPU8.slice(t, t + 704 * 64 * 4);
   e.target.hidden = true; say('Lendo os mapas…');
   maps = acharMapas(r);
-  $('m').innerHTML = '<option value="">Mario andando pela casa</option>' + maps.map((m, i) => `<option value="${i}">Mapa do Mario 64 nº ${i + 1} no chão (${m.length} triângulos)</option>`).join('');
+  $('m').innerHTML = '<option value="">Mario andando pela casa</option>' + maps.map((m, i) => `<option value="${i}">Mario 64 na tela, fase ${i + 1} (pinça para tirar)</option>`).join('');
   say('Carregando o detector de mão…');
   // O detector usa o nome "Module", o mesmo do motor do Mario: esconde enquanto ele carrega
   const motor = window.Module; window.Module = undefined;
@@ -101,18 +101,18 @@ void main(){vec4 t=texture(T,U);float a=U.x>.99&&U.y>.99?0.:t.a;f=vec4(mix(C,t.r
       gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, size, gl.FLOAT, false, 0, 0);
       return b;
     });
-    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    const skin = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, skin);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 704, 64, 0, gl.RGBA, gl.UNSIGNED_BYTE, tex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     const lvl = maps[$('m').value];
-    let k = .001, q0 = [0, 0, 0], spawn = [0, 0, 0], ln = 0, lbufs;
+    let k = .001, q0 = [0, 0, 0], spawn = [0, 0, 0], ln = 0, lbufs, reload;
     if (lvl) {
       const nt = Math.min(lvl.length, 8000), raw = new Int16Array(lvl.slice(0, nt).flat());
-      const at = Module._malloc(raw.byteLength); Module.HEAPU8.set(new Uint8Array(raw.buffer), at); Module._m_level(at, nt);
+      const at = Module._malloc(raw.byteLength); Module.HEAPU8.set(new Uint8Array(raw.buffer), at); reload = () => Module._m_level(at, nt); reload();
       const data = [[], [], [], []], lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
       for (const t of lvl) for (let i = 0; i < 9; i++) { lo[i % 3] = Math.min(lo[i % 3], t[i]); hi[i % 3] = Math.max(hi[i % 3], t[i]); }
-      q0 = [(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2]; k = 3 / Math.max(hi[0] - lo[0], hi[2] - lo[2]);
+      const mid = [(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2];
       let best = 1e9;
       for (const t of lvl.slice(0, nt)) {
         const a = [t[3] - t[0], t[4] - t[1], t[5] - t[2]], b = [t[6] - t[3], t[7] - t[4], t[8] - t[5]];
@@ -121,24 +121,56 @@ void main(){vec4 t=texture(T,U);float a=U.x>.99&&U.y>.99?0.:t.a;f=vec4(mix(C,t.r
         const col = nm[1] > .7 ? [.3, .7, .25] : nm[1] < -.3 ? [.25, .25, .3] : [.65, .45, .25];
         const sh = .8 + .4 * (t[1] - lo[1]) / (hi[1] - lo[1] || 1);
         for (let i = 0; i < 9; i += 3) { data[0].push(t[i], t[i + 1], t[i + 2]); data[1].push(...nm); data[2].push(...col.map(v => v * sh)); data[3].push(1, 1); }
-        const x = (t[0] + t[3] + t[6]) / 3, z = (t[2] + t[5] + t[8]) / 3, dist = Math.hypot(x - q0[0], z - q0[2]);
+        const x = (t[0] + t[3] + t[6]) / 3, z = (t[2] + t[5] + t[8]) / 3, dist = Math.hypot(x - mid[0], z - mid[2]);
         if (nm[1] > .7 && dist < best) { best = dist; spawn = [x, (t[1] + t[4] + t[7]) / 3, z]; }
       }
       ln = data[0].length / 3;
       lbufs = data.map(a => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(a), gl.STATIC_DRAW); return b; });
     }
     const use = set => set.forEach((b, i) => { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.vertexAttribPointer(i, sizes[i], gl.FLOAT, false, 0, 0); });
+    const pic = gl.createTexture(), fbo = gl.createFramebuffer(), dep = gl.createRenderbuffer(), tvVao = gl.createVertexArray(), tvp = gl.createProgram();
+    gl.bindTexture(gl.TEXTURE_2D, pic); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 640, 480); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, dep); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, 640, 480);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, pic, 0);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, dep);
+    [[gl.VERTEX_SHADER, `#version 300 es
+uniform mat4 P,V;uniform vec3 c,r;out vec2 U;
+void main(){U=vec2(gl_VertexID&1,gl_VertexID>>1);gl_Position=P*V*vec4(c+r*(U.x-.5)*.68+vec3(0,(U.y-.5)*.52,0),1);}`],
+    [gl.FRAGMENT_SHADER, `#version 300 es
+precision mediump float;uniform sampler2D T;in vec2 U;out vec4 f;
+void main(){vec2 u=(U-.5)*vec2(1.0625,1.0833)+.5;f=u.x<0.||u.x>1.||u.y<0.||u.y>1.?vec4(.08,.08,.1,1):texture(T,u);}`]].forEach(([t, c]) => {
+      const h = gl.createShader(t); gl.shaderSource(h, c); gl.compileShader(h); gl.attachShader(tvp, h);
+    });
+    gl.linkProgram(tvp); gl.bindTexture(gl.TEXTURE_2D, skin);
     const U = n => gl.getUniformLocation(pr, n);
     const floats = (i, len) => { const at = Module._m_buf(i) >> 2; return Module.HEAPF32.subarray(at, at + len); };
     let phase = 0, origin, hit, held, last = 0, acc = 0, n = 0, count = 0, was = 0, depth = false, mp = [0, 0, 0];
     const local = w => [(w.x - origin[0]) / k + q0[0], (w.y - origin[1]) / k + q0[1], (w.z - origin[2]) / k + q0[2]];
-    const mc = () => mp.map((v, i) => origin[i] + (v - q0[i] + (i === 1 ? 80 : 0)) * k);
+    let tv, inside = false, yaw = 0, eye, gEye = [0, 0, 0], gV, X, Y, Z;
+    const F = 1.732, gP = [F * .75,0,0,0, 0,F,0,0, 0,0,-1.0013,-1, 0,0,-40.03,0];
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const unit = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); };
+    const aim = () => {
+      const t = [mp[0], mp[1] + 100, mp[2]];
+      gEye = [t[0] + Math.sin(yaw) * 900, t[1] + 450, t[2] + Math.cos(yaw) * 900];
+      Z = unit(gEye.map((v, i) => v - t[i])); X = unit([Z[2], 0, -Z[0]]);
+      Y = [Z[1]*X[2] - Z[2]*X[1], Z[2]*X[0] - Z[0]*X[2], Z[0]*X[1] - Z[1]*X[0]];
+      gV = [X[0],Y[0],Z[0],0, X[1],Y[1],Z[1],0, X[2],Y[2],Z[2],0, -dot(X,gEye), -dot(Y,gEye), -dot(Z,gEye), 1];
+    };
+    const mc = () => {
+      if (!inside) return mp.map((v, i) => origin[i] + (v - q0[i] + (i === 1 ? 80 : 0)) * k);
+      const d = [mp[0] - gEye[0], mp[1] + 80 - gEye[1], mp[2] - gEye[2]], z = -dot(Z, d);
+      const x = F * .75 * dot(X, d) / z * .32, y = F * dot(Y, d) / z * .24;
+      return [tv.c[0] + tv.r[0] * x, tv.c[1] + y, tv.c[2] + tv.r[2] * x];
+    };
+    const enterTV = () => { inside = true; held = null; holding = false; reload(); mp = spawn.slice(); Module._m_spawn(...mp); count = 0; aim(); };
     const ray = pose => { const o = pose.transform.position, m = pose.transform.matrix; return t => ({x: o.x - m[8] * t, y: o.y - m[9] * t, z: o.z - m[10] * t}); };
     const put = () => {
       if (!hit) return;
       const q = hit.getPose(ref).transform.position;
       if (!phase) { origin = [q.x, q.y, q.z]; phase = 1; return; }
-      mp = lvl ? spawn.slice() : local(q); Module._m_spawn(...mp); phase = 2;
+      if (lvl) { const dx = eye.x - q.x, dz = eye.z - q.z, d = Math.hypot(dx, dz) || 1; tv = {c: [q.x, q.y + .26, q.z], r: [dz / d, 0, -dx / d]}; enterTV(); phase = 2; return; }
+      mp = local(q); Module._m_spawn(...mp); phase = 2;
     };
     s.addEventListener('select', () => { if (phase < 2) put(); });
     s.addEventListener('selectstart', e => {
@@ -148,7 +180,7 @@ void main(){vec4 t=texture(T,U);float a=U.x>.99&&U.y>.99?0.:t.a;f=vec4(mix(C,t.r
       const c = mc();
       const t = -(m[8] * (c[0] - o.x) + m[9] * (c[1] - o.y) + m[10] * (c[2] - o.z));
       const q = ray(pose)(t);
-      if (Math.hypot(q.x - c[0], q.y - c[1], q.z - c[2]) < .15) held = {src: e.inputSource, t};
+      if (Math.hypot(q.x - c[0], q.y - c[1], q.z - c[2]) < .15) held = {src: e.inputSource, t: inside ? t * .7 : t};
     });
     s.addEventListener('selectend', () => held = null);
     s.addEventListener('end', () => location.reload());
@@ -157,17 +189,18 @@ void main(){vec4 t=texture(T,U);float a=U.x>.99&&U.y>.99?0.:t.a;f=vec4(mix(C,t.r
       const pose = fr.getViewerPose(ref); if (!pose) return;
       hit = fr.getHitTestResults(hs)[0];
       const view = pose.views[0];
+      eye = pose.transform.position;
       if (track) try { hand = track(view, time); } catch (e) { hand = {status: 'mão: ' + e.message}; }
       const pad = [...navigator.getGamepads()].find(Boolean);
       const B = i => pad?.buttons[i]?.pressed ? 1 : 0;
       const axis = i => { const v = pad?.axes[i] || 0; return Math.abs(v) > .15 ? v : 0; };
-      if (phase && n++ % 4 === 0) try {
+      if (phase && n++ % 6 === 0) try {
         const d = fr.getDepthInformation(view);
         if (d) {
           depth = true;
           const P = view.projectionMatrix, M = view.transform.matrix;
-          for (let i = 0; i < 24; i++) for (let j = 0; j < 32; j++) {
-            const a = (i + .5) / 24, b = (j + .5) / 32, z = d.getDepthInMeters(a, b);
+          for (let i = 0; i < 16; i++) for (let j = 0; j < 24; j++) {
+            const a = (i + .5) / 16, b = (j + .5) / 24, z = d.getDepthInMeters(a, b);
             if (z < .15 || z > 3.5) continue;
             const x = (a * 2 - 1 + P[8]) / P[0] * z, y = (1 - b * 2 + P[9]) / P[5] * z;
             const w = k => M[k] * x + M[4 + k] * y - M[8 + k] * z + M[12 + k];
@@ -175,9 +208,9 @@ void main(){vec4 t=texture(T,U);float a=U.x>.99&&U.y>.99?0.:t.a;f=vec4(mix(C,t.r
           }
         }
       } catch (e) {}
-      if (B(9) && !was && phase === 2) { phase = 1; put(); }
+      if (B(9) && !was && phase === 2) { if (lvl) enterTV(); else { phase = 1; put(); } }
       was = B(9);
-      if (lvl && (B(12) || B(13))) k *= B(12) ? 1.02 : .98;
+      if (inside) yaw -= axis(2) * .05;
       const dt = Math.min((time - last) / 1000, .1); last = time;
       if (phase === 2) {
         const cam = pose.transform.position;
@@ -186,34 +219,50 @@ void main(){vec4 t=texture(T,U);float a=U.x>.99&&U.y>.99?0.:t.a;f=vec4(mix(C,t.r
         if (holding) target = hand.point;
         else if (B(5)) target = ray(pose)(.4);
         else if (held) { const hp = fr.getPose(held.src.targetRaySpace, ref); if (hp) target = ray(hp)(held.t); }
+        if (target && inside) { inside = false; Module._m_room(); mp = local(target); mp[1] = Math.max(mp[1], 0); Module._m_spawn(...mp); }
         const cl = local(cam);
         acc += dt;
         while (acc >= 1 / 30) {
           acc -= 1 / 30;
           if (target) { const l = local(target); Module._m_hold(l[0], Math.max(l[1] - 80, q0[1]), l[2]); }
-          Module._m_tick(mp[0] - cl[0], mp[2] - cl[2], axis(0), axis(1), B(0), B(2), B(6) | B(7));
+          Module._m_tick(mp[0] - (inside ? gEye : cl)[0], mp[2] - (inside ? gEye : cl)[2], axis(0), axis(1), B(0), B(2), B(6) | B(7));
           count = Module._m_count();
           mp = Array.from(floats(4, 3));
         }
+        if (inside) aim();
       }
       say(!phase ? 'Aponte para o chão e toque para marcar o chão'
-        : phase === 1 ? `Ande devagar pelo lugar: ${(Module._m_area() * .0036).toFixed(1)} m² mapeados. Toque para soltar o Mario` + (!depth && n > 200 ? ' (sem profundidade: sem colisão)' : '')
-        : pad ? '' : 'Aperte um botão no controle');
+        : phase === 1 ? `Ande devagar pelo lugar: ${(Module._m_area() * .0036).toFixed(1)} m² mapeados. ${lvl ? 'Toque para colocar a TV' : 'Toque para soltar o Mario'}` + (!depth && n > 200 ? ' (sem profundidade: sem colisão)' : '')
+        : inside ? 'Faça pinça (ou arraste) no Mario para tirar da tela' : pad ? '' : 'Aperte um botão no controle');
       if (hand) $('s').textContent += ' · ' + hand.status;
       const layer = s.renderState.baseLayer;
       gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
       gl.enable(gl.DEPTH_TEST);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      if (!phase || (!lvl && (phase < 2 || !count))) return;
-      bufs.forEach((b, i) => { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, floats(i, count * sizes[i]), gl.DYNAMIC_DRAW); });
-      gl.uniform3fv(U('o'), origin); gl.uniform3fv(U('q'), q0); gl.uniform1f(U('k'), k);
+      if (phase < 2) return;
+      gl.useProgram(pr); gl.bindTexture(gl.TEXTURE_2D, skin); // a câmera trocava a textura do Mario
+      if (count) bufs.forEach((b, i) => { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, floats(i, count * sizes[i]).slice(), gl.DYNAMIC_DRAW); });
+      const set = (P, V, o, off, sc) => { gl.uniformMatrix4fv(U('P'), false, P); gl.uniformMatrix4fv(U('V'), false, V); gl.uniform3fv(U('o'), o); gl.uniform3fv(U('q'), off); gl.uniform1f(U('k'), sc); };
+      const mario = () => { if (count) { use(bufs); gl.drawArrays(gl.TRIANGLES, 0, count); } };
+      if (lvl) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, 640, 480);
+        gl.clearColor(.4, .7, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.clearColor(0, 0, 0, 0);
+        set(gP, gV, [0, 0, 0], [0, 0, 0], 1); use(lbufs); gl.drawArrays(gl.TRIANGLES, 0, ln);
+        if (inside) mario();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+      }
       for (const v of pose.views) {
         const r = layer.getViewport(v);
         gl.viewport(r.x, r.y, r.width, r.height);
-        gl.uniformMatrix4fv(U('P'), false, v.projectionMatrix);
-        gl.uniformMatrix4fv(U('V'), false, v.transform.inverse.matrix);
-        if (lvl) { use(lbufs); gl.drawArrays(gl.TRIANGLES, 0, ln); }
-        if (phase === 2 && count) { use(bufs); gl.drawArrays(gl.TRIANGLES, 0, count); }
+        gl.useProgram(pr); gl.bindTexture(gl.TEXTURE_2D, skin);
+        if (!inside) { set(v.projectionMatrix, v.transform.inverse.matrix, origin, q0, k); mario(); }
+        if (lvl) {
+          gl.useProgram(tvp); gl.bindTexture(gl.TEXTURE_2D, pic); gl.bindVertexArray(tvVao);
+          gl.uniformMatrix4fv(gl.getUniformLocation(tvp, 'P'), false, v.projectionMatrix);
+          gl.uniformMatrix4fv(gl.getUniformLocation(tvp, 'V'), false, v.transform.inverse.matrix);
+          gl.uniform3fv(gl.getUniformLocation(tvp, 'c'), tv.c); gl.uniform3fv(gl.getUniformLocation(tvp, 'r'), tv.r);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.bindVertexArray(null);
+        }
       }
     };
     s.requestAnimationFrame(frame);
