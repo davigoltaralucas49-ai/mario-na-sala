@@ -3,7 +3,7 @@
 <title>Mario na sala</title>
 <link rel="manifest" href="app.webmanifest">
 <style>body{background:#111;color:#fff;font:18px sans-serif}#o{padding:40px 16px;text-shadow:0 0 4px #000}input,button,select{max-width:100%;font-size:18px;display:block;margin:12px 0}[hidden]{display:none!important}#t button{display:inline-block;margin:0 6px 0 0}</style>
-<div id="o"><div id="t" hidden><button id="tc">📦 Caixa</button><button id="te">🟢 Bichinho</button><button id="tu">↩ Apagar</button></div><p id="s">Escolha sua ROM (USA, .z64)</p><input type="file" id="f"><select id="m" hidden></select><button id="b" disabled>Começar</button></div>
+<div id="o"><div id="t" hidden><button id="tc">📦 Caixa</button><button id="te">🍄 Goomba</button><button id="tu">↩ Apagar</button></div><p id="s">Escolha sua ROM (USA, .z64)</p><input type="file" id="f"><select id="m" hidden></select><button id="b" disabled>Começar</button></div>
 <canvas id="c" hidden></canvas>
 <div id="box" hidden style="width:240px;height:180px"><div id="emu"></div></div>
 <script src="mario.js"></script>
@@ -19,12 +19,76 @@ const gc = HTMLCanvasElement.prototype.getContext;
 HTMLCanvasElement.prototype.getContext = function (t, o) { return gc.call(this, t, this.id !== 'c' && /webgl/.test(t) ? {...o, preserveDrawingBuffer: true} : o); };
 const $ = i => document.getElementById(i), say = t => $('s').textContent = t;
 $('t').addEventListener('beforexrselect', e => e.preventDefault());
-let tex, mao, maps = [];
+let tex, mao, maps = [], rom;
+// O Goomba é lido da própria ROM (USA): texturas, malha e posição das partes
+function mio0(r, d, o) {
+  const size = d.getUint32(o + 4), out = new Uint8Array(size);
+  let c = o + d.getUint32(o + 8), u = o + d.getUint32(o + 12), l = o + 16, n = 0, bits = 0, mask = 0;
+  while (n < size) {
+    if (!mask) { bits = d.getUint32(l); l += 4; mask = 0x80000000; }
+    if (bits & mask) out[n++] = r[u++];
+    else { const v = d.getUint16(c); c += 2; let len = (v >> 12) + 3; const back = (v & 4095) + 1; while (len--) { out[n] = out[n - back]; n++; } }
+    mask >>>= 1;
+  }
+  return out;
+}
+function gombaDaRom(r) {
+  const rd = new DataView(r.buffer), b = mio0(r, rd, 2040320), d = new DataView(b.buffer), tris = [];
+  const st = {v: [], img: 0, tex: false, col: [.35, .2, .1]};
+  const dl = (at, off, depth) => {
+    for (let p = at; p + 8 <= b.length && depth < 5; p += 8) {
+      const w0 = d.getUint32(p), w1 = d.getUint32(p + 4), op = w0 >>> 24, a = w1 & 0xffffff, seg = w1 >>> 24;
+      if (op === 0xB8) return;
+      if (op === 0x06 && seg === 8) { dl(a, off, depth + 1); if ((w0 >>> 16 & 255) === 1) return; }
+      else if (op === 0xFD) st.img = a;
+      else if (op === 0xBB) st.tex = (w0 & 255) !== 0;
+      else if (op === 0x03 && (w0 >>> 16 & 255) === 0x86 && seg === 8) st.col = [b[a] / 255, b[a + 1] / 255, b[a + 2] / 255];
+      else if (op === 0x04 && seg === 8) { const v0 = w0 >>> 16 & 15, n = (w0 >>> 20 & 15) + 1; for (let i = 0; i < n; i++) st.v[v0 + i] = a + i * 16; }
+      else if (op === 0xBF) {
+        const q = [16, 8, 0].map(s => st.v[(w1 >>> s & 255) / 10]);
+        if (q.includes(undefined)) continue;
+        for (const i of q) {
+          const col = st.img === 103728 ? 1 : 2;
+          const uv = st.tex ? [(col + Math.min(.999, Math.max(0, d.getInt16(i + 8) / 1024))) / 3, Math.min(.98, Math.max(0, d.getInt16(i + 10) / 1024))] : [1, 1];
+          tris.push([d.getInt16(i) + off[0], d.getInt16(i + 2) + off[1], d.getInt16(i + 4) + off[2], ...uv,
+            ...(st.tex ? [-1, -1, -1] : st.col), d.getInt8(i + 12) / 127, d.getInt8(i + 13) / 127, d.getInt8(i + 14) / 127]);
+        }
+      }
+    }
+  };
+  // acha o desenho (geo layout) do Goomba na ROM
+  let start = -1;
+  for (let m = 0; m + 12 < r.length && start < 0; m += 4)
+    if (r[m] === 0x13) { const ptr = rd.getUint32(m + 8); if (ptr >= 0x0801AD30 && ptr < 0x0801DA4C) start = m; }
+  for (let s = start - 4; s > start - 80; s -= 4) if (r[s] === 0x16) { start = s; break; }
+  const stack = []; let cur = [0, 0, 0];
+  for (let p = start; p >= 0 && p < start + 600;) {
+    const op = r[p], big = r[p + 1] & 128;
+    if (op === 4) { stack.push(cur); p += 4; }
+    else if (op === 5) { cur = stack.pop(); if (!stack.length) break; p += 4; }
+    else if (op === 0x13 || op === 0x15 || (op === 0x14 && big)) {
+      const base = stack[stack.length - 1] || [0, 0, 0];
+      cur = op === 0x15 ? base : base.map((v, i) => v + rd.getInt16(p + 2 + i * 2));
+      const ptr = rd.getUint32(p + (op === 0x15 ? 4 : 8));
+      if (ptr >>> 24 === 8) dl(ptr & 0xffffff, cur, 0);
+      p += op === 0x15 ? 8 : 12;
+    } else if (op === 0x1D || op === 0x14) p += big ? 12 : 8;
+    else if (op === 0x0E || op === 0x16 || op === 0x18) p += 8;
+    else if (op === 0x0B) p += 4;
+    else break;
+  }
+  if (tris.length) { // centraliza e deixa com 100 unidades de altura
+    const lo = [0, 1, 2].map(i => Math.min(...tris.map(t => t[i]))), hi = [0, 1, 2].map(i => Math.max(...tris.map(t => t[i])));
+    const s = 100 / (hi[1] - lo[1] || 1);
+    for (const t of tris) { t[0] = (t[0] - (lo[0] + hi[0]) / 2) * s; t[1] = (t[1] - lo[1]) * s; t[2] = (t[2] - (lo[2] + hi[2]) / 2) * s; }
+  }
+  return {d, tris};
+}
 
 $('f').onchange = async e => {
   const r = new Uint8Array(await e.target.files[0].arrayBuffer());
   if (r.length !== 8388608 || r[0] !== 0x80) return say('Use a ROM USA .z64 de 8 MB');
-  const p = Module._malloc(r.length); Module.HEAPU8.set(r, p);
+  const p = Module._malloc(r.length); Module.HEAPU8.set(r, p); rom = r;
   const t = Module._m_init(p);
   tex = Module.HEAPU8.slice(t, t + 704 * 64 * 4);
   e.target.hidden = true; say('Lendo os mapas…');
@@ -66,7 +130,7 @@ uniform mat4 P,V;uniform vec3 o,q;uniform float k;out vec3 C;out vec2 U;out floa
 void main(){gl_Position=P*V*vec4(o+(p-q)*k,1);C=c;U=u;L=.6+.4*max(dot(n,normalize(vec3(.4,1,.3))),0.);}`],
     [gl.FRAGMENT_SHADER, `#version 300 es
 precision mediump float;uniform sampler2D T;in vec3 C;in vec2 U;in float L;out vec4 f;
-void main(){vec4 t=texture(T,U);float a=U.x>.99&&U.y>.99?0.:t.a;f=vec4(mix(C,t.rgb,a)*L,1);}`]].forEach(([type, src]) => {
+void main(){vec4 t=texture(T,U);if(C.r<0.&&t.a<.5)discard;float a=U.x>.99&&U.y>.99?0.:t.a;f=vec4(mix(C,t.rgb,a)*L,1);}`]].forEach(([type, src]) => {
       const h = gl.createShader(type); gl.shaderSource(h, src); gl.compileShader(h); gl.attachShader(pr, h);
     });
     gl.linkProgram(pr); gl.useProgram(pr);
@@ -99,32 +163,43 @@ void main(){vec2 u=(U-.5)*vec2(1.0625,1.0833)+.5;f=u.x<0.||u.x>1.||u.y<0.||u.y>1
     let phase = 0, origin, hit, held, last = 0, acc = 0, n = 0, count = 0, was = 0, depth = false, mp = [0, 0, 0];
     const local = w => [(w.x - origin[0]) / k + q0[0], (w.y - origin[1]) / k + q0[1], (w.z - origin[2]) / k + q0[2]];
     let tv, inside = false, eye, lastT, grabbing = false, hc = 0, tool = '', objs = [], lastY = 0, dpad = 0;
-    // Texturas 16x16 desenhadas aqui: caixa de madeira (esquerda) e bichinho verde (direita)
-    const art = new Uint8Array(32 * 16 * 4);
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 32; x++) {
-      const u = x % 16, edge = u < 2 || u > 13 || y < 2 || y > 13;
-      let c = x < 16 ? (edge || u === y ? [105,65,30] : y % 4 === 0 ? [150,100,50] : [190,135,70]) : [70,190,90];
-      if (x >= 16 && y >= 8 && y < 12 && (u === 4 || u === 5 || u === 10 || u === 11)) c = [20,30,20];
-      if (x >= 16 && y === 5 && u > 5 && u < 10) c = [20,30,20];
-      art.set([...c, 255], (y * 32 + x) * 4);
+    let gm = {tris: []};
+    try { gm = gombaDaRom(rom); } catch (e) {}
+    const art = new Uint8Array(96 * 32 * 4);
+    for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
+      const u = x >> 1, v = y >> 1, edge = u < 2 || u > 13 || v < 2 || v > 13;
+      art.set([...(edge || u === v ? [105,65,30] : v % 4 === 0 ? [150,100,50] : [190,135,70]), 255], (y * 96 + x) * 4);
+      if (gm.d) [103728, 105776].forEach((at, i) => {
+        const c = gm.d.getUint16(at + (y * 32 + x) * 2);
+        art.set([(c >> 11 & 31) * 8, (c >> 6 & 31) * 8, (c >> 1 & 31) * 8, (c & 1) * 255], (y * 96 + (i + 1) * 32 + x) * 4);
+      });
     }
     const artTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, artTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 32, 16, 0, gl.RGBA, gl.UNSIGNED_BYTE, art);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 96, 32, 0, gl.RGBA, gl.UNSIGNED_BYTE, art);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     const obuf = [0,1,2,3].map(() => gl.createBuffer());
     const drawObjs = () => {
-      const d = [[], [], [], []];
+      const d = [[], [], [], []], cam = local(eye);
       for (const o of objs) {
-        const s = o.t === 'c' ? [120, 120] : [80, 60], [x, y, z] = o.p, left = o.t === 'c' ? 0 : .5;
-        for (let a = 0; a < 3; a++) for (const side of [-1, 1]) for (const [i, j] of [[0,0],[1,0],[1,1],[0,0],[1,1],[0,1]]) {
-          const v = [0,0,0]; v[a] = side / 2; v[a === 0 ? 2 : 0] = i - .5; v[a === 1 ? 2 : 1] = j - .5;
-          d[0].push(x + v[0] * s[0], y + (v[1] + .5) * s[1], z + v[2] * s[0]);
-          const n = [0,0,0]; n[a] = side; d[1].push(...n); d[2].push(1,1,1); d[3].push(left + i * .49, j * .98);
+        const [x, y, z] = o.p;
+        if (o.t === 'c') {
+          for (let a = 0; a < 3; a++) for (const side of [-1, 1]) for (const [i, j] of [[0,0],[1,0],[1,1],[0,0],[1,1],[0,1]]) {
+            const v = [0,0,0]; v[a] = side / 2; v[a === 0 ? 2 : 0] = i - .5; v[a === 1 ? 2 : 1] = j - .5;
+            d[0].push(x + v[0] * 120, y + (v[1] + .5) * 120, z + v[2] * 120);
+            const n = [0,0,0]; n[a] = side; d[1].push(...n); d[2].push(1,1,1); d[3].push(i * .999 / 3, j * .98);
+          }
+        } else {
+          const a = Math.atan2(cam[0] - x, cam[2] - z), co = Math.cos(a), si = Math.sin(a);
+          for (const g of gm.tris) {
+            d[0].push(x + g[0] * co + g[2] * si, y + g[1], z + g[2] * co - g[0] * si);
+            d[1].push(g[8] * co + g[10] * si, g[9], g[10] * co - g[8] * si);
+            d[2].push(g[5], g[6], g[7]); d[3].push(g[3], g[4]);
+          }
         }
       }
-      gl.bindTexture(gl.TEXTURE_2D, artTex);
+      gl.bindTexture(gl.TEXTURE_2D, artTex); gl.depthFunc(gl.LEQUAL);
       d.forEach((a, i) => { gl.bindBuffer(gl.ARRAY_BUFFER, obuf[i]); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(a), gl.DYNAMIC_DRAW); });
-      use(obuf); gl.drawArrays(gl.TRIANGLES, 0, d[0].length / 3); gl.bindTexture(gl.TEXTURE_2D, skin);
+      use(obuf); gl.drawArrays(gl.TRIANGLES, 0, d[0].length / 3); gl.depthFunc(gl.LESS); gl.bindTexture(gl.TEXTURE_2D, skin);
     };
     const place = t => {
       if (!hit) return;
