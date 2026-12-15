@@ -3,7 +3,7 @@
 <title>Mario na sala</title>
 <link rel="manifest" href="app.webmanifest">
 <style>body{background:#111;color:#fff;font:18px sans-serif}#o{padding:40px 16px;text-shadow:0 0 4px #000}input,button,select{max-width:100%;font-size:18px;display:block;margin:12px 0}[hidden]{display:none!important}#hp{position:fixed;right:12px;top:150px;width:110px}#t button{display:inline-block;margin:0 6px 0 0}</style>
-<div id="o"><img id="hp" hidden alt=""><div id="t" hidden><button id="tc">📦 Caixa</button><button id="te">🍄 Goomba</button><button id="tu">↩ Apagar</button></div><p id="s">Escolha sua ROM (USA, .z64)</p><input type="file" id="f"><select id="m" hidden></select><button id="b" disabled>Começar</button></div>
+<div id="o"><img id="hp" hidden alt=""><div id="t" hidden><button id="tc">📦 Caixa</button><button id="te">🍄 Goomba</button><button id="tu">↩ Apagar</button><button id="tm">🧹 Mapa</button></div><p id="s">Escolha sua ROM (USA, .z64)</p><input type="file" id="f"><select id="m" hidden></select><button id="b" disabled>Começar</button></div>
 <canvas id="c" hidden></canvas>
 <div id="box" hidden style="width:240px;height:180px"><div id="emu"></div></div>
 <script src="mario.js"></script>
@@ -275,7 +275,7 @@ void main(){vec2 u=(U-.5)*vec2(1.0625,1.0833)+.5;f=u.x<0.||u.x>1.||u.y<0.||u.y>1
       flush(bx, true); flush(g, false);
     };
     const undo = () => { const o = objs.pop(); if (o && o.t === 'c') Module._m_block(o.p[0], o.p[2], o.base, 0); if (sel === o) sel = null; };
-    for (const [id, f] of [['tc', () => tool = 'c'], ['te', () => tool = 'e'], ['tu', undo]]) $(id).onclick = f;
+    for (const [id, f] of [['tc', () => tool = 'c'], ['te', () => tool = 'e'], ['tu', undo], ['tm', () => Module._m_reset()]]) $(id).onclick = f;
     const play = () => { // o Goomba vai atrás do Mario; pulo em cima derrota, encostar tira vida
       inv = Math.max(0, inv - 1);
       for (const o of [...objs]) {
@@ -332,14 +332,15 @@ void main(){vec2 u=(U-.5)*vec2(1.0625,1.0833)+.5;f=u.x<0.||u.x>1.||u.y<0.||u.y>1
       const pad = [...navigator.getGamepads()].find(Boolean);
       const B = i => pad?.buttons[i]?.pressed ? 1 : 0;
       const axis = i => { const v = pad?.axes[i] || 0; return Math.abs(v) > .15 ? v : 0; };
-      if (phase && !inside && n++ % 6 === 0) try {
+      if (phase && !inside && !(hand && hand.point) && n++ % (phase === 1 ? 3 : 8) === 0) try { // com a mão na frente não mapeia
         const d = fr.getDepthInformation(view);
         if (d) {
           depth = true;
           const P = view.projectionMatrix, M = view.transform.matrix;
-          for (let i = 0; i < 16; i++) for (let j = 0; j < 24; j++) {
-            const a = (i + .5) / 16, b = (j + .5) / 24, z = d.getDepthInMeters(a, b);
-            if (z < .15 || z > 3.5) continue;
+          const NI = phase === 1 ? 20 : 12, NJ = phase === 1 ? 28 : 16; // escaneando: mais amostras
+          for (let i = 0; i < NI; i++) for (let j = 0; j < NJ; j++) {
+            const a = .08 + .84 * (i + .5) / NI, b = .08 + .84 * (j + .5) / NJ, z = d.getDepthInMeters(a, b);
+            if (z < .25 || z > 2.5) continue;
             const x = (a * 2 - 1 + P[8]) / P[0] * z, y = (1 - b * 2 + P[9]) / P[5] * z;
             const w = k => M[k] * x + M[4 + k] * y - M[8 + k] * z + M[12 + k];
             Module._m_point((w(0) - origin[0]) * 1000, (w(1) - origin[1]) * 1000, (w(2) - origin[2]) * 1000);
