@@ -7,6 +7,7 @@
 #define S 60
 static float p[9216], n[9216], c[9216], u[6144], H[G*G], wx, wz;
 static char seen[G*G], lock[G*G];
+static float cb[3*450];
 static int area, id = -1, nf, age, fixed;
 static struct SM64MarioGeometryBuffers g = {p, n, c, u, 0};
 static struct SM64MarioState s;
@@ -68,6 +69,14 @@ K void m_hit(int action, float vy) {
   sm64_set_mario_action(id, action);
   sm64_set_mario_velocity(id, 0, vy, 0);
 }
+K int m_cells(float x, float z, int r) {
+  int n = 0, ci = cell(x), ck = cell(z);
+  for (int k = ck-r; k <= ck+r; k++) for (int i = ci-r; i <= ci+r; i++) {
+    int h = height(i, k);
+    if (h > 0 && n < 450) { cb[n*3] = (i-G/2)*S + S/2; cb[n*3+1] = h; cb[n*3+2] = (k-G/2)*S + S/2; n++; }
+  }
+  return n;
+}
 K int m_area(void) { return area; }
 K void m_spawn(float x, float y, float z) {
   if (id >= 0) sm64_mario_delete(id);
@@ -89,4 +98,4 @@ K void m_tick(float cx, float cz, float x, float y, int a, int b, int z) {
   sm64_mario_tick(id, &in, &s, &g);
 }
 K int m_count(void) { return g.numTrianglesUsed * 3; }
-K float *m_buf(int i) { float *b[] = {p, n, c, u, s.position}; return b[i]; }
+K float *m_buf(int i) { float *b[] = {p, n, c, u, s.position, cb}; return b[i]; }
