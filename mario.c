@@ -1,5 +1,6 @@
 #include <stdint.h>
 #include <math.h>
+#include <stdlib.h>
 #include <emscripten.h>
 #include "libsm64.h"
 #define K EMSCRIPTEN_KEEPALIVE
@@ -7,8 +8,9 @@
 #define S 60
 static float p[9216], n[9216], c[9216], u[6144], H[G*G], wx, wz;
 static char seen[G*G], lock[G*G];
+static unsigned char cnt[G*G];
 static float cb[3*450];
-static int area, id = -1, nf, age, fixed;
+static int area, id = -1, nf, age, fixed, dirty;
 static struct SM64MarioGeometryBuffers g = {p, n, c, u, 0};
 static struct SM64MarioState s;
 static struct SM64Surface F[8000];
@@ -17,6 +19,7 @@ static uint8_t tex[4 * SM64_TEXTURE_WIDTH * SM64_TEXTURE_HEIGHT];
 static int cell(float v) { return (int)floorf(v / S) + G / 2; }
 static int height(int i, int k) {
   if (i < 0 || k < 0 || i >= G || k >= G) return 0;
+  if (cnt[k*G+i] < 3) return 0; /* so confia depois de 3 leituras */
   float h = H[k*G+i];
   return h < 50 ? 0 : (int)(h / 20) * 20;
 }
@@ -27,19 +30,27 @@ static void wall(int px,int pz,int qx,int qz,int h,int low) {
   tri(px,h,pz, qx,h,qz, qx,low,qz);
   tri(px,h,pz, qx,low,qz, px,low,pz);
 }
-static void world(float x, float z) {
+static void world(float x, float z) { /* junta celulas vizinhas da mesma altura em um so retangulo */
   int ci = cell(x), ck = cell(z), low;
   nf = 0; age = 0; wx = x; wz = z;
-  for (int k = ck-7; k <= ck+7; k++)
-    for (int i = ci-7; i <= ci+7; i++) {
-      int h = height(i, k), x0 = (i-G/2)*S, x1 = x0+S, z0 = (k-G/2)*S, z1 = z0+S;
+  for (int k = ck-7; k <= ck+7; k++) {
+    int z0 = (k-G/2)*S, z1 = z0+S;
+    for (int i = ci-7; i <= ci+7; ) {
+      int h = height(i, k), j = i;
+      while (j+1 <= ci+7 && height(j+1, k) == h) j++;
+      int x0 = (i-G/2)*S, x1 = (j+1-G/2)*S;
       tri(x0,h,z0, x0,h,z1, x1,h,z1);
       tri(x0,h,z0, x1,h,z1, x1,h,z0);
-      if ((low = height(i+1,k)) < h) wall(x1,z0, x1,z1, h, low);
-      if ((low = height(i-1,k)) < h) wall(x0,z1, x0,z0, h, low);
-      if ((low = height(i,k+1)) < h) wall(x1,z1, x0,z1, h, low);
-      if ((low = height(i,k-1)) < h) wall(x0,z0, x1,z0, h, low);
+      for (int a = i; a <= j; a++) {
+        int xa = (a-G/2)*S, xb = xa+S;
+        if ((low = height(a,k+1)) < h) wall(xb,z1, xa,z1, h, low);
+        if ((low = height(a,k-1)) < h) wall(xa,z0, xb,z0, h, low);
+        if (a == i && (low = height(a-1,k)) < h) wall(xa,z1, xa,z0, h, low);
+        if (a == j && (low = height(a+1,k)) < h) wall(xb,z0, xb,z1, h, low);
+      }
+      i = j + 1;
     }
+  }
   sm64_static_surfaces_load(F, nf);
 }
 K void m_level(int16_t *v, int count) {
@@ -49,19 +60,30 @@ K void m_level(int16_t *v, int count) {
 }
 K void m_room(void) { fixed = 0; }
 K uint8_t *m_init(uint8_t *rom) { sm64_global_init(rom, tex); return tex; }
+K void m_reset(void) {
+  for (int q = 0; q < G*G; q++) if (!lock[q]) { H[q] = 0; seen[q] = 0; cnt[q] = 0; }
+  area = 0; dirty = 1; age = 100;
+}
 K void m_point(float x, float y, float z) {
-  int i = cell(x), k = cell(z);
-  if (i < 0 || k < 0 || i >= G || k >= G || y < -80 || y > 1200) return;
-  if (lock[k*G+i]) return;
-  if (!seen[k*G+i]) { seen[k*G+i] = 1; area++; H[k*G+i] = y > 0 ? y : 0; }
-  H[k*G+i] += ((y > 0 ? y : 0) - H[k*G+i]) * .25f;
+  int i = cell(x), k = cell(z), q = k*G+i;
+  if (i < 0 || k < 0 || i >= G || k >= G || y < -80 || y > 1200 || lock[q]) return;
+  float v = y > 0 ? y : 0;
+  int before = height(i, k);
+  if (!seen[q]) { seen[q] = 1; area++; H[q] = v; }
+  else { /* media que fica mais firme e ignora picos */
+    float d = v - H[q];
+    if (cnt[q] >= 3) d = fmaxf(-150.f, fminf(150.f, d));
+    H[q] += d * fmaxf(1.f / (cnt[q] + 1), .12f);
+  }
+  if (cnt[q] < 250) cnt[q]++;
+  if (height(i, k) != before && abs(i - cell(wx)) <= 8 && abs(k - cell(wz)) <= 8) dirty = 1;
 }
 /* caixa do editor: 2x2 celulas travadas na altura h */
 K void m_block(float x, float z, float h, int on) {
   int i = cell(x - 30), k = cell(z - 30);
   for (int b = k; b < k+2; b++) for (int a = i; a < i+2; a++)
-    if (a >= 0 && b >= 0 && a < G && b < G) { H[b*G+a] = h; lock[b*G+a] = on; seen[b*G+a] = 1; }
-  age = 100;
+    if (a >= 0 && b >= 0 && a < G && b < G) { H[b*G+a] = h; lock[b*G+a] = on; seen[b*G+a] = 1; cnt[b*G+a] = 255; }
+  dirty = 1; age = 100;
 }
 K int m_height(float x, float z) { return height(cell(x), cell(z)); }
 K void m_hit(int action, float vy) {
@@ -92,8 +114,8 @@ K void m_hold(float x, float y, float z) {
 }
 K void m_tick(float cx, float cz, float x, float y, int a, int b, int z) {
   if (id < 0) return;
-  if (!fixed && (++age > 30 || fabsf(s.position[0]-wx) > 120 || fabsf(s.position[2]-wz) > 120))
-    world(s.position[0], s.position[2]);
+  if (!fixed && ((dirty && ++age > 8) || fabsf(s.position[0]-wx) > 120 || fabsf(s.position[2]-wz) > 120))
+    { world(s.position[0], s.position[2]); dirty = 0; }
   struct SM64MarioInputs in = {cx, cz, x, y, a, b, z};
   sm64_mario_tick(id, &in, &s, &g);
 }
