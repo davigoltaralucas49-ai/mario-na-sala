@@ -104,7 +104,7 @@ $('f').onchange = async e => {
   say('Carregando o detector de mão…');
   // O detector usa o nome "Module", o mesmo do motor do Mario: esconde enquanto ele carrega
   const motor = window.Module; window.Module = undefined;
-  try { const d = await import('./mao.js?2'); await d.pronto; mao = d; } catch (err) {}
+  try { const d = await import('./mao.js?3'); await d.pronto; mao = d; } catch (err) {}
   window.Module = motor;
   $('m').hidden = false; $('b').disabled = false; say('Como você quer jogar?');
 };
@@ -329,7 +329,7 @@ void main(){vec2 u=(U-.5)*vec2(1.0625,1.0833)+.5;f=u.x<0.||u.x>1.||u.y<0.||u.y>1
       hit = fr.getHitTestResults(hs)[0];
       const view = pose.views[0];
       eye = pose.transform.position;
-      if (track && (!inside || ++hc % 3 === 0)) try { hand = track(view, time); } catch (e) { hand = {status: 'mão: ' + e.message}; }
+      if (track && phase === 2 && (!inside || ++hc % 3 === 0)) try { hand = track(view, time); } catch (e) { hand = {status: 'mão: ' + e.message}; }
       const pad = [...navigator.getGamepads()].find(Boolean);
       const B = i => pad?.buttons[i]?.pressed ? 1 : 0;
       const axis = i => { const v = pad?.axes[i] || 0; return Math.abs(v) > .15 ? v : 0; };
