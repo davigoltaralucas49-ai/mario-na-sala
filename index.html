@@ -3,7 +3,7 @@
 <title>Mario na sala</title>
 <link rel="manifest" href="app.webmanifest">
 <style>body{background:#111;color:#fff;font:18px sans-serif}#o{padding:40px 16px;text-shadow:0 0 4px #000}input,button,select{max-width:100%;font-size:18px;display:block;margin:12px 0}[hidden]{display:none!important}#hp{position:fixed;right:12px;top:150px;width:110px}#t button{display:inline-block;margin:0 6px 0 0}</style>
-<div id="o"><img id="hp" hidden alt=""><div id="t" hidden><button id="tc">📦 Caixa</button><button id="te">🍄 Goomba</button><button id="tu">↩ Apagar</button><button id="tm">🧹 Mapa</button></div><p id="s">Escolha sua ROM (USA, .z64)</p><input type="file" id="f"><select id="m" hidden></select><button id="b" disabled>Começar</button></div>
+<div id="o"><img id="hp" hidden alt=""><canvas id="dt" width="96" height="32" hidden style="position:fixed;left:8px;bottom:80px;width:288px;height:96px;image-rendering:pixelated;background:#888"></canvas><div id="t" hidden><button id="tc">📦 Caixa</button><button id="te">🍄 Goomba</button><button id="tu">↩ Apagar</button><button id="tm">🧹 Mapa</button></div><p id="s">Escolha sua ROM (USA, .z64)</p><input type="file" id="f"><select id="m" hidden></select><button id="b" disabled>Começar</button></div>
 <canvas id="c" hidden></canvas>
 <div id="box" hidden style="width:240px;height:180px"><div id="emu"></div></div>
 <script src="mario.js"></script>
@@ -175,6 +175,7 @@ void main(){vec2 u=(U-.5)*vec2(1.0625,1.0833)+.5;f=u.x<0.||u.x>1.||u.y<0.||u.y>1
         art.set([(c >> 11 & 31) * 8, (c >> 6 & 31) * 8, (c >> 1 & 31) * 8, (c & 1) * 255], (y * 96 + (i + 1) * 32 + x) * 4);
       });
     }
+    if (dbg) { $('dt').hidden = false; $('dt').getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(art.buffer), 96, 32), 0, 0); }
     const artTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, artTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 96, 32, 0, gl.RGBA, gl.UNSIGNED_BYTE, art);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
@@ -194,8 +195,8 @@ void main(){vec2 u=(U-.5)*vec2(1.0625,1.0833)+.5;f=u.x<0.||u.x>1.||u.y<0.||u.y>1
           if (gm.py === undefined) { const t = gm.tris.filter(g => g[5] < 0); gm.py = t.length ? t.reduce((s, g) => s + g[1], 0) / t.length : 40; }
           const f = [cam[0] - x, cam[1] - (y + gm.py), cam[2] - z], fl = Math.hypot(...f) || 1, fw = f.map(v => v / fl);
           const rt = [fw[2], 0, -fw[0]], rl = Math.hypot(...rt) || 1, r = rt.map(v => v / rl), up = [fw[1] * r[2], fw[2] * r[0] - fw[0] * r[2], -fw[1] * r[0]];
-          for (const g of gm.tris) {
-            if (g[5] < 0) { const v = [g[0], g[1] - gm.py, g[2]]; d[0].push(...[0, 1, 2].map(i => [x, y + gm.py, z][i] + r[i] * v[0] + up[i] * v[1] + fw[i] * v[2])); d[1].push(...fw); }
+          for (const [ti, g] of gm.tris.entries()) {
+            if (g[5] < 0) { const v = [g[0], g[1] - gm.py, g[2] + ti / gm.tris.length * 6]; d[0].push(...[0, 1, 2].map(i => [x, y + gm.py, z][i] + r[i] * v[0] + up[i] * v[1] + fw[i] * v[2])); d[1].push(...fw); }
             else { d[0].push(x + g[0] * co + g[2] * si, y + g[1], z + g[2] * co - g[0] * si); d[1].push(g[8] * co + g[10] * si, g[9], g[10] * co - g[8] * si); }
             d[2].push(g[5], g[6], g[7]); d[3].push(g[3], g[4]);
           }
@@ -382,6 +383,7 @@ void main(){vec2 u=(U-.5)*vec2(1.0625,1.0833)+.5;f=u.x<0.||u.x>1.||u.y<0.||u.y>1
         : phase === 1 ? `Ande devagar pelo lugar: ${(Module._m_area() * .0036).toFixed(1)} m² mapeados. ${lvl ? 'Toque para colocar a TV' : 'Toque para soltar o Mario'}` + (!depth && n > 200 ? ' (sem profundidade: sem colisão)' : '')
         : inside ? 'Jogue! Faça pinça no meio da tela para tirar o Mario' : lvl ? 'Solte o Mario sobre a tela para ele voltar' : pad ? '' : 'Aperte um botão no controle');
       if (ed && phase === 2) $('s').textContent = tool ? 'Agora toque no lugar' : sel ? 'Arraste uma seta para mover' : 'Escolha um objeto ou toque num já colocado';
+      if (dbg && phase === 2) $('s').textContent += ' · goomba: ' + (gm.tris.length / 3 | 0) + ' triângulos';
       if (hand) $('s').textContent += ' · ' + hand.status;
       const layer = s.renderState.baseLayer;
       gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
